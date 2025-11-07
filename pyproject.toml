@@ -1,7 +1,7 @@
 [tool.poetry]
-name = "private-gpt"
+name = "private-local-ai"
 version = "0.6.2"
-description = "Private GPT"
+description = "Private Local AI"
 authors = ["Zylon <hi@zylon.ai>"]
 
 [tool.poetry.dependencies]

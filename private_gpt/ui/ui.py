@@ -24,7 +24,7 @@ from private_gpt.server.chunks.chunks_service import Chunk, ChunksService
 from private_gpt.server.ingest.ingest_service import IngestService
 from private_gpt.server.recipes.summarize.summarize_service import SummarizeService
 from private_gpt.settings.settings import settings
-from private_gpt.ui.images import logo_svg
+
 
 logger = logging.getLogger(__name__)
 
@@ -32,23 +32,28 @@ THIS_DIRECTORY_RELATIVE = Path(__file__).parent.relative_to(PROJECT_ROOT_PATH)
 # Should be "private_gpt/ui/avatar-bot.ico"
 AVATAR_BOT = THIS_DIRECTORY_RELATIVE / "avatar-bot.ico"
 
-UI_TAB_TITLE = "My Private GPT"
+# Custom assets
+logo_path = THIS_DIRECTORY_RELATIVE / "assets/logo_lock.svg"
+logo_svg = (
+    f"data:image/svg+xml;base64,"
+    f"{base64.b64encode(logo_path.read_bytes()).decode('utf-8')}"
+)
+
+UI_TAB_TITLE = "Private Local AI"
 
 SOURCES_SEPARATOR = "<hr>Sources: \n"
 
 
 class Modes(str, Enum):
     RAG_MODE = "RAG"
-    SEARCH_MODE = "Search"
-    BASIC_CHAT_MODE = "Basic"
-    SUMMARIZE_MODE = "Summarize"
+    SEARCH_MODE = "Пошук"
+    BASIC_CHAT_MODE = "Класичний"
 
 
 MODES: list[Modes] = [
     Modes.RAG_MODE,
     Modes.SEARCH_MODE,
     Modes.BASIC_CHAT_MODE,
-    Modes.SUMMARIZE_MODE,
 ]
 
 
@@ -105,10 +110,13 @@ class PrivateGptUi:
             settings().ui.default_mode, Modes.RAG_MODE
         )
         self._system_prompt = self._get_default_system_prompt(self._default_mode)
+        self.mode = self._default_mode
 
     def _chat(
-        self, message: str, history: list[list[str]], mode: Modes, *_: Any
+        self, message: str, history: list[list[str]]
     ) -> Any:
+        mode = self.mode
+
         def yield_deltas(completion_gen: CompletionGen) -> Iterable[str]:
             full_response: str = ""
             stream = completion_gen.response
@@ -212,25 +220,7 @@ class PrivateGptUi:
                     f"{source.text}"
                     for index, source in enumerate(sources, start=1)
                 )
-            case Modes.SUMMARIZE_MODE:
-                # Summarize the given message, optionally using selected files
-                context_filter = None
-                if self._selected_filename:
-                    docs_ids = []
-                    for ingested_document in self._ingest_service.list_ingested():
-                        if (
-                            ingested_document.doc_metadata["file_name"]
-                            == self._selected_filename
-                        ):
-                            docs_ids.append(ingested_document.doc_id)
-                    context_filter = ContextFilter(docs_ids=docs_ids)
 
-                summary_stream = self._summarize_service.stream_summarize(
-                    use_context=True,
-                    context_filter=context_filter,
-                    instructions=message,
-                )
-                yield from yield_tokens(summary_stream)
 
     # On initialization and on mode change, this function set the system prompt
     # to the default prompt based on the mode (and user settings).
@@ -245,9 +235,6 @@ class PrivateGptUi:
             case Modes.BASIC_CHAT_MODE:
                 p = settings().ui.default_chat_system_prompt
             # For summarization mode, obtain default system prompt from settings
-            case Modes.SUMMARIZE_MODE:
-                p = settings().ui.default_summarization_system_prompt
-            # For any other mode, clear the system prompt
             case _:
                 p = ""
         return p
@@ -256,13 +243,11 @@ class PrivateGptUi:
     def _get_default_mode_explanation(mode: Modes) -> str:
         match mode:
             case Modes.RAG_MODE:
-                return "Get contextualized answers from selected files."
+                return "Отримуйте відповіді з урахуванням контексту з обраних файлів."
             case Modes.SEARCH_MODE:
-                return "Find relevant chunks of text in selected files."
+                return "Знайдіть релевантні фрагменти тексту у обраних файлах."
             case Modes.BASIC_CHAT_MODE:
-                return "Chat with the LLM using its training data. Files are ignored."
-            case Modes.SUMMARIZE_MODE:
-                return "Generate a summary of the selected files. Prompt to customize the result."
+                return "Спілкуйтесь з LLM на основі його навчальних даних. Файли при цьому ігноруються."
             case _:
                 return ""
 
@@ -327,7 +312,7 @@ class PrivateGptUi:
             gr.List(self._list_ingested_files()),
             gr.components.Button(interactive=False),
             gr.components.Button(interactive=False),
-            gr.components.Textbox("All files"),
+            gr.components.Textbox("Всі файли"),
         ]
 
     def _delete_selected_file(self) -> Any:
@@ -344,7 +329,7 @@ class PrivateGptUi:
             gr.List(self._list_ingested_files()),
             gr.components.Button(interactive=False),
             gr.components.Button(interactive=False),
-            gr.components.Textbox("All files"),
+            gr.components.Textbox("Всі файли"),
         ]
 
     def _deselect_selected_file(self) -> Any:
@@ -352,7 +337,7 @@ class PrivateGptUi:
         return [
             gr.components.Button(interactive=False),
             gr.components.Button(interactive=False),
-            gr.components.Textbox("All files"),
+            gr.components.Textbox("Всі файли"),
         ]
 
     def _selected_a_file(self, select_data: gr.SelectData) -> Any:
@@ -367,86 +352,335 @@ class PrivateGptUi:
         logger.debug("Creating the UI blocks")
         with gr.Blocks(
             title=UI_TAB_TITLE,
-            theme=gr.themes.Soft(primary_hue=slate),
-            css=".logo { "
-            "display:flex;"
-            "background-color: #C7BAFF;"
-            "height: 80px;"
-            "border-radius: 8px;"
-            "align-content: center;"
-            "justify-content: center;"
-            "align-items: center;"
-            "}"
-            ".logo img { height: 25% }"
-            ".contain { display: flex !important; flex-direction: column !important; }"
-            "#component-0, #component-3, #component-10, #component-8  { height: 100% !important; }"
-            "#chatbot { flex-grow: 1 !important; overflow: auto !important;}"
-            "#col { height: calc(100vh - 112px - 16px) !important; }"
-            "hr { margin-top: 1em; margin-bottom: 1em; border: 0; border-top: 1px solid #FFF; }"
-            ".avatar-image { background-color: antiquewhite; border-radius: 2px; }"
-            ".footer { text-align: center; margin-top: 20px; font-size: 14px; display: flex; align-items: center; justify-content: center; }"
-            ".footer-zylon-link { display:flex; margin-left: 5px; text-decoration: auto; color: var(--body-text-color); }"
-            ".footer-zylon-link:hover { color: #C7BAFF; }"
-            ".footer-zylon-ico { height: 20px; margin-left: 5px; background-color: antiquewhite; border-radius: 2px; }",
+            theme=gr.themes.Soft(primary_hue="zinc"),
+            css="""
+                #app_header {
+                    display: flex;
+                    background-color: #6A5ACD; /* Сильний фіолетовий фон (як у кнопок) */
+                    height: 80px;
+                    border-radius: 8px;
+                    justify-content: center; /* Центрування по горизонталі */
+                    align-items: center; /* Центрування по вертикалі */
+                    gap: 1rem;
+                    width: 100%; /* Переконаємося, що блок займає всю ширину */
+                }
+                #app_header img {
+                    height: 50%; /* Висота іконки */
+                }
+                #app_header h1 {
+                    color: #FFF; /* Білий текст на фіолетовому фоні */
+                    font-size: 2rem;
+                    font-weight: bold;
+                    margin: 0; /* Це важливо для ідеального вертикального центрування */
+                }
+                .contain { display: flex !important; flex-direction: column !important; }
+                #component-0, #component-3, #component-10, #component-8  { height: 100% !important; }
+                #chatbot { flex-grow: 1 !important; overflow: auto !important;}
+                #col { height: calc(100vh - 112px - 16px) !important; }
+                hr { margin-top: 1em; margin-bottom: 1em; border: 0; border-top: 1px solid #FFF; }
+                footer { display: none ! important; }
+
+                /*
+                 * =============================================
+                 * === Нова стилізація Аватара "AI" ===
+                 * =============================================
+                 */
+
+                /* 1. Загальний контейнер для будь-якого аватара:
+                 * - Задаємо розмір 40x40.
+                 * - Робимо заокруглені кути 8px.
+                 * - Готуємо його до центрування тексту "AI" за допомогою flexbox.
+                 */
+                .avatar-image {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 8px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 16px;
+                    font-weight: 700; /* <--- Запит на "жирним" */
+                }
+
+                /* 2. Стилізація АВАТАРА БОТА ("AI" + Градієнт)
+                 * Використовуємо селектор .message-row.bot, щоб не зачепити аватар юзера.
+                 */
+                .message-row.bot .avatar-image {
+                    /* Магія градієнтного тексту: */
+                    color: transparent; /* 1. Робимо текст прозорим */
+                    background-image: linear-gradient(45deg, #6A5ACD, #007BFF); /* 2. Задаємо градієнт як фон */
+                    background-clip: text; /* 3. Обрізаємо фон за формою тексту */
+                    -webkit-background-clip: text; /* 4. Префікс для сумісності */
+                }
+
+                /* 3. Додаємо сам текст "AI" в аватар бота */
+                .message-row.bot .avatar-image::before {
+                    content: "AI";
+                }
+
+                /* 4. Теми: Фон для СВІТЛОЇ теми (за замовчуванням) */
+                .message-row.bot .avatar-image {
+                    background-color: #FFFFFF; /* <--- Білий фон */
+                    border: 1px solid #E5E7EB; /* Легка рамка для контрасту */
+                }
+
+                /* 5. Теми: Фон для ТЕМНОЇ теми */
+                .dark .message-row.bot .avatar-image {
+                    background-color: #000000; /* <--- Чорний фон */
+                    border: 1px solid #374151; /* Темна рамка для контрасту */
+                }
+
+                /* 6. (БОНУС) Стилізація аватара ЮЗЕРА, щоб він не був порожнім
+                 * Це зробить інтерфейс охайнішим.
+                 */
+                .message-row.user .avatar-image {
+                    background-color: #F3F4F6;
+                    border: 1px solid #E5E7EB;
+                }
+                .dark .message-row.user .avatar-image {
+                    background-color: #374151;
+                    border: 1px solid #4B5563;
+                }
+                /* ============================================= */
+
+                button:has(span:contains("Надіслати")),
+                button:has(span:contains("Send")) {
+                    background-color: rgb(106, 90, 205) !important;
+                    color: white !important;
+                    border: none !important;
+                }
+
+                button:has(span:contains("Надіслати")):hover,
+                button:has(span:contains("Send")):hover {
+                    background-color: #5a4eae !important;
+                }
+
+                /* Темна тема */
+                .dark button:has(span:contains("Надіслати")),
+                .dark button:has(span:contains("Send")) {
+                    background-color: rgb(106, 90, 205) !important;
+                    color: white !important;
+                    border: none !important;
+                }
+
+                .dark button:has(span:contains("Надіслати")):hover,
+                .dark button:has(span:contains("Send")):hover {
+                    background-color: #5a4eae !important;
+                }
+                .dark {
+                    --body-background-fill: #1A1D2C;
+                    --body-text-color: #E0E0E0;
+                    --background-fill-primary: #2D3247;
+                    --background-fill-secondary: #12141A;
+                    --border-color-accent: #444444;
+                    --border-color-primary: #444444;
+                    --color-accent: #4b5563;
+                    --color-text: #E0E0E0;
+                    --shadow-drop: none;
+                    --shadow-drop-lg: none;
+                    --button-primary-background-fill: #6A5ACD;
+                    --button-primary-text-color: #E0E0E0;
+                    --button-secondary-background-fill: #4b5563;
+                    --button-secondary-text-color: #E0E0E0;
+                    --input-background-fill: #2D3247;
+                    --input-border-color: #444444;
+                    --input-text-color: #E0E0E0;
+                    --input-placeholder-color: #8C8C8C;
+                }
+                .dark .gradio-container {
+                    background-color: #1A1D2C;
+                }
+                .dark .gr-panel {
+                    background-color: #2D3247;
+                    border-color: #444444;
+                }
+                .dark .gr-button {
+                    color: #E0E0E0;
+                    background-color: #475569;
+                    border-color: #475569;
+                }
+                .dark .gr-button:hover {
+                    background-color: #00b394;
+                }
+                .dark .gr-button-primary {
+                    background-color: #6A5ACD;
+                    border-color: #6A5ACD;
+                }
+                .dark .gr-button-primary:hover {
+                    background-color: #5a4eae;
+                }
+                .dark .gr-input {
+                    background-color: #2D3247;
+                    border-color: #444444;
+                    color: #E0E0E0;
+                }
+                .dark .gr-input::placeholder {
+                    color: #8C8C8C;
+                }
+                .dark .gr-chatbot {
+                    background-color: #12141A;
+                }
+                .dark .gr-radio[elem_id="theme-radio"] .gr-form,
+                .dark .gr-radio[label="Режим роботи"] .gr-form {
+                    background-color: #12141A;
+                }
+                .dark .gr-icon {
+                    color: #8C8C8C;
+                }
+                .dark hr {
+                    border-top: 1px solid #444444;
+                }
+                /* Custom button styles for dark mode */
+                .dark .gradio-button.primary {
+                    background: rgb(106, 90, 205) !important;
+                    color: white !important;
+                    border: none !important;
+                }
+                .dark .gradio-button.primary:hover {
+                    background: #4b5563 !important;
+                    border: none !important;
+                }
+                /* Custom scrollbar styles for the files section in dark mode */
+                .dark #files_section, .dark #chatbot {
+                    scrollbar-width: thin;
+                    scrollbar-color: #475569 #2D3247;
+                }
+                .dark #files_section::-webkit-scrollbar, .dark #chatbot::-webkit-scrollbar {
+                    width: 8px;
+                    height: 8px;
+                }
+                .dark #files_section::-webkit-scrollbar-track, .dark #chatbot::-webkit-scrollbar-track {
+                    background: #2D3247;
+                    border-radius: 10px;
+                }
+                .dark #files_section::-webkit-scrollbar-thumb, .dark #chatbot::-webkit-scrollbar-thumb {
+                    background-color: #475569;
+                    border-radius: 10px;
+                    border: 2px solid #2D3247;
+                }
+                .dark #files_section::-webkit-scrollbar-thumb:hover, .dark #chatbot::-webkit-scrollbar-thumb:hover {
+                    background-color: #64748b;
+                }
+                #theme-radio .gr-form {
+                    display: flex;
+                    gap: 10px;
+                }
+                #theme-radio .gr-form > div {
+                    flex: 1;
+                    display: flex;
+                }
+                #theme-radio .gr-radio-button {
+                    flex: 1;
+                    margin: 0;
+                    padding: 10px;
+                    text-align: center;
+                }
+                """,
         ) as blocks:
             with gr.Row():
-                gr.HTML(f"<div class='logo'/><img src={logo_svg} alt=PrivateGPT></div")
+                gr.HTML(
+                    #f"<img src={logo_svg} alt='Private Local AI logo' />"
+                    f"<h1>Private Local AI</h1>",
+                    elem_id="app_header",
+                )
 
             with gr.Row(equal_height=False):
                 with gr.Column(scale=3):
+                    theme = gr.Radio(
+                        ["Світла", "Темна", "Системна"],
+                        label="Тема",
+                        value="Системна",
+                        elem_id="theme-radio",
+                    )
                     default_mode = self._default_mode
                     mode = gr.Radio(
                         [mode.value for mode in MODES],
-                        label="Mode",
+                        label="Режим роботи",
                         value=default_mode,
                     )
+
+                    theme.change(
+                        None,
+                        theme,
+                        js="""
+                        (theme) => {
+                            const body = document.querySelector('body');
+                            const updateSystemTheme = () => {
+                                if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                                    body.classList.add('dark');
+                                } else {
+                                    body.classList.remove('dark');
+                                }
+                            };
+                            if (window.systemThemeListener) {
+                                window.matchMedia('(prefers-color-scheme: dark)').removeEventListener('change', window.systemThemeListener);
+                            }
+                            if (theme === 'Темна') {
+                                body.classList.add('dark');
+                            } else if (theme === 'Світла') {
+                                body.classList.remove('dark');
+                            } else if (theme === 'Системна') {
+                                updateSystemTheme();
+                                window.systemThemeListener = updateSystemTheme;
+                                window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', window.systemThemeListener);
+                            }
+                        }
+                        """,
+                    )
+
                     explanation_mode = gr.Textbox(
                         placeholder=self._get_default_mode_explanation(default_mode),
                         show_label=False,
                         max_lines=3,
                         interactive=False,
                     )
-                    upload_button = gr.components.UploadButton(
-                        "Upload File(s)",
-                        type="filepath",
-                        file_count="multiple",
-                        size="sm",
-                    )
-                    ingested_dataset = gr.List(
-                        self._list_ingested_files,
-                        headers=["File name"],
-                        label="Ingested Files",
-                        height=235,
-                        interactive=False,
-                        render=False,  # Rendered under the button
-                    )
-                    upload_button.upload(
-                        self._upload_file,
-                        inputs=upload_button,
-                        outputs=ingested_dataset,
-                    )
-                    ingested_dataset.change(
-                        self._list_ingested_files,
-                        outputs=ingested_dataset,
-                    )
-                    ingested_dataset.render()
-                    deselect_file_button = gr.components.Button(
-                        "De-select selected file", size="sm", interactive=False
-                    )
-                    selected_text = gr.components.Textbox(
-                        "All files", label="Selected for Query or Deletion", max_lines=1
-                    )
-                    delete_file_button = gr.components.Button(
-                        "🗑️ Delete selected file",
-                        size="sm",
-                        visible=settings().ui.delete_file_button_enabled,
-                        interactive=False,
-                    )
-                    delete_files_button = gr.components.Button(
-                        "⚠️ Delete ALL files",
-                        size="sm",
-                        visible=settings().ui.delete_all_files_button_enabled,
-                    )
+                    with gr.Group(elem_id="files_section"):
+                        gr.Radio(
+                            [""],
+                            label="Завантажені файли",
+                            interactive=False,
+                            visible=False,
+                        )
+                        upload_button = gr.components.UploadButton(
+                            "Завантажити файл(и)",
+                            type="filepath",
+                            file_count="multiple",
+                            size="sm",
+                        )
+                        ingested_dataset = gr.List(
+                            self._list_ingested_files,
+                            headers=["Назви файлів"],
+                            height=235,
+                            interactive=False,
+                            render=False,  # Rendered under the button
+                        )
+                        upload_button.upload(
+                            self._upload_file,
+                            inputs=upload_button,
+                            outputs=ingested_dataset,
+                        )
+                        ingested_dataset.change(
+                            self._list_ingested_files,
+                            outputs=ingested_dataset,
+                        )
+                        ingested_dataset.render()
+                        deselect_file_button = gr.components.Button(
+                            "Скасувати вибір вибраного файлу", size="sm", interactive=False
+                        )
+                        selected_text = gr.components.Textbox(
+                            "Всі файли", label="Файли для запиту або видалення", max_lines=1
+                        )
+                        delete_file_button = gr.components.Button(
+                            "🗑️ Видалити файл",
+                            size="sm",
+                            visible=settings().ui.delete_file_button_enabled,
+                            interactive=False,
+                        )
+                        delete_files_button = gr.components.Button(
+                            "⚠️ Видалити всі файли",
+                            size="sm",
+                            visible=settings().ui.delete_all_files_button_enabled,
+                        )
                     deselect_file_button.click(
                         self._deselect_selected_file,
                         outputs=[
@@ -486,7 +720,7 @@ class PrivateGptUi:
                         label="System Prompt",
                         lines=2,
                         interactive=True,
-                        render=False,
+                        visible=False
                     )
                     # When mode changes, set default system prompt, and other stuffs
                     mode.change(
@@ -494,6 +728,7 @@ class PrivateGptUi:
                         inputs=mode,
                         outputs=[system_prompt_input, explanation_mode],
                     )
+                    
                     # On blur, set system prompt to use in queries
                     system_prompt_input.blur(
                         self._set_system_prompt,
@@ -541,10 +776,17 @@ class PrivateGptUi:
                     model_label = get_model_label()
                     if model_label is not None:
                         label_text = (
-                            f"LLM: {settings().llm.mode} | Model: {model_label}"
+                            f"LLM: {settings().llm.mode} | Модель: {model_label}"
                         )
                     else:
                         label_text = f"LLM: {settings().llm.mode}"
+
+                    # textbox_component = gr.Textbox(
+                    #     placeholder="Введіть повідомлення...",  # українська підказка
+                    #     show_label=False,
+                    #     lines=1,
+                    #     max_lines=6,
+                    # )
 
                     _ = gr.ChatInterface(
                         self._chat,
@@ -555,19 +797,37 @@ class PrivateGptUi:
                             render=False,
                             avatar_images=(
                                 None,
-                                AVATAR_BOT,
+                                None,  # <--- КЛЮЧОВА ЗМІНА: Вимикаємо .ico файл
                             ),
                         ),
-                        additional_inputs=[mode, upload_button, system_prompt_input],
+                        retry_btn=None,
+                        undo_btn=None,
+                        clear_btn="🗑️ Очистити чат",
+                        submit_btn="Надіслати",
+                        stop_btn="Зупинити",
+                        #textbox=textbox_component,
                     )
-
-            with gr.Row():
-                avatar_byte = AVATAR_BOT.read_bytes()
-                f_base64 = f"data:image/png;base64,{base64.b64encode(avatar_byte).decode('utf-8')}"
-                gr.HTML(
-                    f"<div class='footer'><a class='footer-zylon-link' href='https://zylon.ai/'>Maintained by Zylon <img class='footer-zylon-ico' src='{f_base64}' alt=Zylon></a></div>"
-                )
-
+            blocks.load(
+                None,
+                None,
+                None,
+                js="""
+                () => {
+                    const body = document.querySelector('body');
+                    const updateSystemTheme = () => {
+                        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                            body.classList.add('dark');
+                        } else {
+                            body.classList.remove('dark');
+                        }
+                    };
+                    // Since the default is 'Системна', we run this on load.
+                    updateSystemTheme();
+                    window.systemThemeListener = updateSystemTheme;
+                    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', window.systemThemeListener);
+                }
+                """
+            )
         return blocks
 
     def get_ui_blocks(self) -> gr.Blocks:
